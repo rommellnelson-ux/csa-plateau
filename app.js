@@ -51,6 +51,12 @@ const SYNC_GROUPS = true;
 // pharma_stock reste mutable pour ses MÉTADONNÉES (nom, prix, seuil, statut), qui
 // gardent l'anti-écrasement. STAGING d'abord (B3) ; passera à `true` en B4 (prod).
 const STOCK_DERIVED = (CSA_ENV==='staging');
+// Interop laboratoire CSA <-> RuggyLab OS : capture des prescriptions d'examens
+// (table labo_prescriptions). STAGING d'abord : la migration serveur (compte
+// RUGGYLAB + policies d'écriture labo_prescriptions) n'est appliquée qu'en staging.
+// L'activer en prod SANS la migration ferait échouer les écritures (RLS) et
+// empoisonnerait la file -> gated jusqu'à déploiement prod de 202607010001.
+const LAB_INTEROP = (CSA_ENV==='staging');
 let CSA_GROUP = null; // id du groupe en cours (null hors d'un groupe)
 // Isolation : si on change d'environnement, on PURGE le cache local (csa2_*)
 // pour qu'aucune donnée/op d'un env ne fuite vers l'autre (ex. staging -> prod).
@@ -81,7 +87,7 @@ if(CSA_ENV==='staging'){
 }
 const INSTITUTION_LOGO_URL = './assets/logo.png';
 const CLOUD_TABLE = 'csa_events';
-const SYNC_TABLES = ['patients','consultations','constantes','transactions','labo_actes','soins','observations','pharma_ventes','pharma_stock','pharma_lots','pharma_mouvements','pharma_inventaires','pharma_catalogue_historique','pharma_aliases','pharma_registre_historique','pharma_composants_historiques','clotures','audit_logs','sevci_pvvih','sevci_actions'];
+const SYNC_TABLES = ['patients','consultations','constantes','transactions','labo_actes','soins','observations','pharma_ventes','pharma_stock','pharma_lots','pharma_mouvements','pharma_inventaires','pharma_catalogue_historique','pharma_aliases','pharma_registre_historique','pharma_composants_historiques','clotures','audit_logs','sevci_pvvih','sevci_actions'].concat(LAB_INTEROP?['labo_prescriptions','labo_receipts','labo_resultats']:[]);
 let supa = null;
 let IS_ONLINE = navigator.onLine;
 let SYNC_Q = JSON.parse(localStorage.getItem('csa2_sq')||'[]');
@@ -1671,7 +1677,11 @@ VIEW['acc-consultation'] = (el) => {
           <div class="fr"><label>Traitement (médicaments)</label>
             <textarea id="cc-traitement" placeholder="Médicament — posologie — durée (un par ligne)"></textarea></div>
           <div class="fr"><label>Examens à prescrire</label>
-            <textarea id="cc-examens" placeholder="Labo interne / labo externe / imagerie / complémentaire (un par ligne)"></textarea></div>
+            <textarea id="cc-examens" placeholder="Labo externe / imagerie / complémentaire (un par ligne)"></textarea></div>
+          ${LAB_INTEROP?`<div class="fr"><label>Examens de laboratoire (interne → RuggyLab)</label>
+            <div style="flex:1;max-height:200px;overflow:auto;border:1px solid var(--line,#d6e0dd);border-radius:8px;padding:8px">
+              ${LABO_ACTES.filter(a=>a.code&&a.code[0]==='B').map(a=>`<label style="display:block;font-size:10px;margin:3px 0"><input type="checkbox" class="cc-lab-exam" value="${escHtml(a.code)}"> <strong>${escHtml(a.code)}</strong> ${escHtml(a.nom)}</label>`).join('')}
+            </div></div>`:''}
           <div class="fr"><label>Orientation(s)</label>
             <div style="flex:1;display:flex;flex-wrap:wrap;gap:6px">
               <label><input type="checkbox" value="LABO"> Laboratoire</label>
@@ -1800,8 +1810,14 @@ function saveConsultation(){
   const antecedents=document.getElementById('cc-antecedents').value.trim();
   const rdvDate=document.getElementById('cc-rdv-date').value;
   const rdvMotif=document.getElementById('cc-rdv-motif').value.trim();
-  const orients=[...document.querySelectorAll('#cc-selected input[type=checkbox]:checked')].map(c=>c.value);
+  // Exclut les cases de la checklist labo (classe cc-lab-exam) des orientations.
+  const orients=[...document.querySelectorAll('#cc-selected input[type=checkbox]:checked:not(.cc-lab-exam)')].map(c=>c.value);
   if(rdvDate && !orients.includes('RDV')) orients.push('RDV');
+  const labExams=LAB_INTEROP?[...document.querySelectorAll('.cc-lab-exam:checked')].map(input=>{
+    const act=LABO_ACTES.find(a=>a.code===input.value);
+    return {code:input.value,nom:act?.nom||input.value,tube:act?.tube||'',coding_system:'CSA'};
+  }):[];
+  if(labExams.length && !orients.includes('LABO')) orients.push('LABO');
   const c=DB.push('consultations',{
     patient_id:pid,patient_nom:nom,statut,statut_facturation:statutFacturation,droits_verifies:droits,type,praticien,
     motif,histoire,traitement_actuel:traitActuel,examen_general:examGeneral,examen_physique:examPhysique,diagnostic,
@@ -1814,6 +1830,21 @@ function saveConsultation(){
       if(rdvDate) pts[i].rdvs=[...(pts[i].rdvs||[]),{id:'RDV-'+Date.now(),date:rdvDate,motif:rdvMotif,statut:'PREVU',cree_par:CURRENT_AGENT.nom,created_at:new Date().toISOString()}];
       persistUpdatedRecord('patients',pts,pts[i]);
     }
+  }
+  // Interop labo (staging) : prescription structurée -> RuggyLab OS via la table
+  // event-sourcée labo_prescriptions (tirée par le worker RuggyLab).
+  if(LAB_INTEROP && labExams.length){
+    const patient=getPatientById(pid);
+    DB.push('labo_prescriptions',{
+      prescription_id:'LAB-'+newClientEventId(),
+      patient_id:pid, dossier_no:patient?.dossier_no||'', patient_nom:nom,
+      date_naissance:patient?.ddn||'', sexe:patient?.genre||'U',
+      examens:labExams,
+      prescripteur_role:praticien==='MEDECIN'?'medecin':'infirmier',
+      prescripteur_nom:CURRENT_AGENT.nom, origine:'clinique', motif:motif||'',
+      priorite:type==='URGENCE'?'urgent':'routine', statut:'demande', date:today()
+    });
+    logAudit('LAB_PRESCRIPTION_CREATE',{patient_id:pid,examens:labExams.map(e=>e.code)});
   }
   logAudit('CONSULTATION_CREATE',{patient_id:pid,nom,statut,statut_facturation:statutFacturation,type,orientations:orients,tarif});
   if(tarif>0) DB.push('transactions',{
