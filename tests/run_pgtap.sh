@@ -17,6 +17,7 @@ FILES=(
   supabase/tests/test_validate_event.sql
   supabase/tests/test_commit_group.sql
   supabase/tests/test_commit_group_e2e.sql
+  supabase/tests/test_ruggylab_least_privilege.sql
 )
 
 fail=0
