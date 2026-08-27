@@ -27,6 +27,13 @@ create extension if not exists pgtap;
 
 begin;
 
+-- `csa_profiles.user_id` référence `auth.users` : en CI, ce schéma est un stub
+-- (supabase/tests/ci_bootstrap.sql) et n'a que le chef seedé. On crée donc
+-- l'utilisateur technique avant son profil, comme le fait ci_seed.sql.
+insert into auth.users (id, email)
+values (:'RUGGYLAB_UUID'::uuid, 'ruggylab-ci@example.test')
+on conflict (id) do nothing;
+
 -- Le compte technique doit exister (migration 202607010001 appliquée).
 -- On l'aligne sur l'état attendu APRÈS 202608270001 si le test tourne sur une
 -- base seedée sans cette migration : le test porte sur le comportement, pas sur
