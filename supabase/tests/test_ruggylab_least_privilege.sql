@@ -16,7 +16,7 @@
 --
 -- COMMENT EXÉCUTER :
 --   psql "$DATABASE_URL" -f supabase/tests/test_ruggylab_least_privilege.sql
--- Attendu : 16 lignes, toutes « ok ».
+-- Attendu : 18 lignes, toutes « ok ».
 -- ════════════════════════════════════════════════════════
 
 create extension if not exists pgtap;
@@ -114,5 +114,21 @@ union all select * from ok(
             where schemaname = 'public' and tablename = 'csa_events'
               and policyname = 'events_update_by_role'), '') not like '%labo_prescriptions%',
   'une prescription emise ne peut etre modifiee par personne');
+
+-- ── CONTRÔLE DE NON-VACUITÉ ────────────────────────────────────────────────
+-- Les dix premières assertions affirment un REFUS. Elles passeraient donc aussi
+-- si le mécanisme était inerte : si le GUC n'était pas lu, `auth.uid()` vaudrait
+-- NULL, aucun profil ne correspondrait, et tout serait refusé par accident — le
+-- test serait vert sans rien prouver.
+--
+-- On bascule donc la session sur le chef seedé, qui DOIT, lui, obtenir l'accès.
+-- Si cette assertion échoue, les refus ci-dessus ne valent rien.
+select set_config('request.jwt.claims',
+  '{"sub":"REMPLACER_UUID_CHEF","role":"authenticated","aal":"aal2"}', true);
+
+select * from ok(public.csa_can_read('patients'),
+  'CONTROLE : le chef, lui, PEUT lister les patients (le mecanisme est actif)')
+union all select * from ok(public.csa_can_write('audit_logs'),
+  'CONTROLE : le chef, lui, PEUT ecrire les journaux d audit');
 
 rollback;
