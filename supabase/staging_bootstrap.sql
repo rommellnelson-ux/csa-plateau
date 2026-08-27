@@ -27,7 +27,7 @@ create table if not exists public.csa_profiles (
   agent_code   text not null unique,
   display_name text not null,
   job_title    text not null,
-  module       text not null check (module in ('accueil','soins','labo','pharmacie','compta','chef','sevci')),
+  module       text not null check (module in ('accueil','soins','labo','pharmacie','compta','chef','sevci','interop')),
   permissions  text[] not null default array[]::text[],
   building     text,
   is_chef      boolean not null default false,
@@ -35,7 +35,7 @@ create table if not exists public.csa_profiles (
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
   constraint csa_profiles_permissions_check check (
-    permissions <@ array['accueil','as','soins','labo','pharmacie','compta','chef','sevci_med','sevci_data','sevci_sup']::text[]
+    permissions <@ array['accueil','as','soins','labo','pharmacie','compta','chef','sevci_med','sevci_data','sevci_sup','interop']::text[]
     and cardinality(permissions) > 0
   )
 );

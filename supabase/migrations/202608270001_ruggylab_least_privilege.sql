@@ -36,6 +36,25 @@
 
 begin;
 
+-- Autoriser le module et la permission 'interop' : les contraintes CHECK
+-- existantes ne listaient que les modules métier. Même démarche que la
+-- migration 202606240001 lors de l'ajout du module 'sevci'.
+alter table public.csa_profiles drop constraint if exists csa_profiles_module_check;
+alter table public.csa_profiles add constraint csa_profiles_module_check
+  check (module in ('accueil','soins','labo','pharmacie','compta','chef','sevci','interop'));
+
+-- `cardinality(permissions) > 0` interdit un tableau vide : le compte technique
+-- reçoit donc une permission dédiée, qui n'ouvre aucune table métier.
+alter table public.csa_profiles drop constraint if exists csa_profiles_permissions_check;
+alter table public.csa_profiles add constraint csa_profiles_permissions_check
+  check (
+    permissions <@ array[
+      'accueil','as','soins','labo','pharmacie','compta','chef',
+      'sevci_med','sevci_data','sevci_sup','interop'
+    ]::text[]
+    and cardinality(permissions) > 0
+  );
+
 update public.csa_profiles
 set module      = 'interop',
     permissions = array['interop']::text[],
