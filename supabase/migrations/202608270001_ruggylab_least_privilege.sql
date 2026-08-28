@@ -99,4 +99,90 @@ with check (
   )
 );
 
+-- ══════════════════════════════════════════════════════════════════════════
+-- CORRECTIF : les gardes des deux RPC n'étaient pas fail-closed
+--
+-- Elles s'écrivaient :
+--     if auth.uid() <> '3cb702e4-…'::uuid then raise exception … end if;
+--
+-- Or si `auth.uid()` est NULL — session sans identité, jeton sans `sub`, GUC
+-- `request.jwt.claims` absent ou malformé — la comparaison vaut **NULL**, pas
+-- TRUE. Le `if` ne se déclenche donc pas, et la fonction s'exécute : un appelant
+-- sans identité obtenait l'intégralité des prescriptions de laboratoire.
+--
+-- `IS DISTINCT FROM` renvoie TRUE lorsqu'un côté est NULL : la garde refuse
+-- désormais par défaut. Le corps des fonctions est inchangé par ailleurs.
+-- ══════════════════════════════════════════════════════════════════════════
+
+create or replace function public.csa_ruggylab_pull_prescriptions(
+  changed_since timestamptz default '1970-01-01'::timestamptz,
+  max_rows integer default 100
+)
+returns table (
+  event_key text,
+  item_id text,
+  payload jsonb,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if auth.uid() is distinct from '3cb702e4-f1b9-44af-9f78-bffcc9f9c2de'::uuid then
+    raise exception 'csa: accès RuggyLab refusé';
+  end if;
+  return query
+    select e.event_key, e.item_id, e.payload, e.created_at, e.updated_at
+    from public.csa_events e
+    where e.table_name = 'labo_prescriptions'
+      and e.updated_at > changed_since
+    order by e.updated_at, e.id
+    limit least(greatest(max_rows, 1), 500);
+end;
+$$;
+
+create or replace function public.csa_ruggylab_push_event(
+  event_kind text,
+  source_item_id text,
+  event_payload jsonb
+)
+returns text
+language plpgsql security definer set search_path = public
+as $$
+declare generated_key text;
+begin
+  if auth.uid() is distinct from '3cb702e4-f1b9-44af-9f78-bffcc9f9c2de'::uuid then
+    raise exception 'csa: accès RuggyLab refusé';
+  end if;
+  if event_kind not in ('labo_receipts','labo_resultats') then
+    raise exception 'csa: type événement RuggyLab invalide';
+  end if;
+  generated_key := event_kind || ':' || source_item_id;
+  insert into public.csa_events (
+    event_key, table_name, item_id, payload, agent_id, agent_nom, created_by
+  ) values (
+    generated_key,
+    event_kind,
+    source_item_id,
+    event_payload || jsonb_build_object('agent_id','RUGGYLAB','agent_nom','RuggyLab OS'),
+    'RUGGYLAB',
+    'RuggyLab OS',
+    auth.uid()
+  )
+  on conflict (event_key) do nothing;
+  return generated_key;
+end;
+$$;
+
+-- Les droits sont re-affirmés : `create or replace` conserve les grants, mais
+-- les réécrire rend la surface explicite si la fonction est un jour recréée.
+revoke all on function public.csa_ruggylab_pull_prescriptions(timestamptz, integer)
+  from public, anon;
+revoke all on function public.csa_ruggylab_push_event(text, text, jsonb)
+  from public, anon;
+grant execute on function public.csa_ruggylab_pull_prescriptions(timestamptz, integer)
+  to authenticated;
+grant execute on function public.csa_ruggylab_push_event(text, text, jsonb)
+  to authenticated;
+
 commit;

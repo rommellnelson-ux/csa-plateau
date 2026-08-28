@@ -18,7 +18,7 @@
 --
 -- COMMENT EXÉCUTER :
 --   psql "$DATABASE_URL" -f supabase/tests/test_ruggylab_rpc.sql
--- Attendu : 26 lignes, toutes « ok ».
+-- Attendu : 28 lignes, toutes « ok ».
 -- ════════════════════════════════════════════════════════
 
 create extension if not exists pgtap;
@@ -131,11 +131,26 @@ union all select * from throws_ok(
      select public.csa_ruggylab_push_event('labo_resultats','X',' {}'::jsonb) $$,
   'P0001', 'csa: accès RuggyLab refusé',
   'un autre authentifie ne peut PAS pousser d evenement')
+-- Régression réelle trouvée par ce test : la garde s'écrivait
+-- `if auth.uid() <> '<uuid>' then raise`. Avec `auth.uid()` NULL — session sans
+-- identité, jeton sans `sub`, GUC absent — la comparaison vaut NULL, pas TRUE :
+-- le `if` ne se déclenchait pas et la fonction renvoyait TOUTES les
+-- prescriptions. Corrigé par `IS DISTINCT FROM` (fail-closed).
 union all select * from throws_ok(
   $$ select set_config('request.jwt.claims','{}',true);
      select * from public.csa_ruggylab_pull_prescriptions('1970-01-01'::timestamptz, 10) $$,
   'P0001', 'csa: accès RuggyLab refusé',
-  'une session sans identite ne peut PAS tirer les prescriptions');
+  'une session sans identite ne peut PAS tirer les prescriptions')
+union all select * from throws_ok(
+  $$ select set_config('request.jwt.claims','{}',true);
+     select public.csa_ruggylab_push_event('labo_receipts','X','{}'::jsonb) $$,
+  'P0001', 'csa: accès RuggyLab refusé',
+  'une session sans identite ne peut PAS pousser d evenement')
+union all select * from ok(
+  (select bool_and(p.prosrc like '%is distinct from%')
+   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname like 'csa_ruggylab_%'),
+  'les gardes utilisent IS DISTINCT FROM : NULL ne les contourne pas');
 
 -- ════════ POSITIF : RUGGYLAB fait son travail ══════════════════════════════
 
