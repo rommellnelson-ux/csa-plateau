@@ -10,9 +10,9 @@
 --   • aucune politique DELETE sur csa_events ;
 --   • les tables labo hors du champ de la politique UPDATE.
 --
--- Ce que ce fichier NE teste PAS : les politiques d'interopérabilité
--- (`lab_interop_*`), absentes du snapshot `staging_bootstrap.sql` qu'applique la
--- CI. Elles sont portées par la migration 202607010001, appliquée en staging.
+-- Les politiques et RPC d'interopérabilité sont couvertes par le fichier voisin
+-- `test_ruggylab_rpc.sql` : depuis le 2026-08-28, la CI applique les VRAIES
+-- migrations d'interop par-dessus `staging_bootstrap.sql`, qui ne les porte pas.
 --
 -- COMMENT EXÉCUTER :
 --   psql "$DATABASE_URL" -f supabase/tests/test_ruggylab_least_privilege.sql

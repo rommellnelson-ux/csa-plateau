@@ -43,6 +43,25 @@ jobs:
       - name: Seed chef de test
         run: sudo -u postgres psql -v ON_ERROR_STOP=1 -f supabase/tests/ci_seed.sql
 
+      # Les objets d'interopérabilité (RPC + policies `lab_interop_*`) ne sont
+      # PAS dans `staging_bootstrap.sql` : ils vivent uniquement dans leurs
+      # migrations. Les appliquer ici permet de tester les VRAIES migrations —
+      # preuve plus forte qu'un snapshot recopié à la main, qui pourrait diverger
+      # de ce qui tourne réellement en staging.
+      - name: Seed du compte technique (FK vers le stub auth.users)
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "
+            insert into auth.users (id, email)
+            values ('3cb702e4-f1b9-44af-9f78-bffcc9f9c2de', 'ruggylab-ci@example.test')
+            on conflict (id) do nothing;"
+
+      - name: Appliquer les migrations d'interopérabilité RuggyLab
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202607010001_ruggylab_interoperability.sql
+          sudo -u postgres psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202608270001_ruggylab_least_privilege.sql
+
       - name: Tests pgTAP
         env:
           PSQL: "sudo -u postgres psql"

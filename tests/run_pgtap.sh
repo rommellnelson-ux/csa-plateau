@@ -18,6 +18,7 @@ FILES=(
   supabase/tests/test_commit_group.sql
   supabase/tests/test_commit_group_e2e.sql
   supabase/tests/test_ruggylab_least_privilege.sql
+  supabase/tests/test_ruggylab_rpc.sql
 )
 
 fail=0

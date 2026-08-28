@@ -55,13 +55,30 @@ alter table public.csa_profiles add constraint csa_profiles_permissions_check
     and cardinality(permissions) > 0
   );
 
-update public.csa_profiles
-set module      = 'interop',
-    permissions = array['interop']::text[],
-    job_title   = 'Compte technique interopérabilité (moindre privilège)',
-    is_chef     = false,
-    updated_at  = now()
-where agent_code = 'RUGGYLAB';
+-- La mise à jour doit toucher EXACTEMENT une ligne. Zéro signifierait que le
+-- compte technique est absent (migration 202607010001 non appliquée, ou compte
+-- recréé sous un autre `agent_code`) : la migration passerait alors en silence
+-- en laissant croire au moindre privilège. Plus d'une ligne signifierait un
+-- doublon de compte technique, tout aussi anormal. Les deux cas échouent.
+do $$
+declare touchees integer;
+begin
+  update public.csa_profiles
+  set module      = 'interop',
+      permissions = array['interop']::text[],
+      job_title   = 'Compte technique interopérabilité (moindre privilège)',
+      is_chef     = false,
+      updated_at  = now()
+  where agent_code = 'RUGGYLAB';
+
+  get diagnostics touchees = row_count;
+  if touchees <> 1 then
+    raise exception
+      'csa: attendu exactement 1 compte technique RUGGYLAB, % trouve(s). '
+      'Appliquer 202607010001 d''abord, ou corriger l''agent_code du compte.',
+      touchees;
+  end if;
+end $$;
 
 -- Ceinture et bretelles : exclure explicitement le compte technique de la
 -- politique d'insertion de prescriptions. Si un futur profil venait à lui
