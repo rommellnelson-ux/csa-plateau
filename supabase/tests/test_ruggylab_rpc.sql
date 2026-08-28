@@ -18,7 +18,7 @@
 --
 -- COMMENT EXÉCUTER :
 --   psql "$DATABASE_URL" -f supabase/tests/test_ruggylab_rpc.sql
--- Attendu : 28 lignes, toutes « ok ».
+-- Attendu : 30 lignes, toutes « ok ».
 -- ════════════════════════════════════════════════════════
 
 create extension if not exists pgtap;
@@ -193,10 +193,22 @@ union all select * from is(
 union all select * from throws_ok(
   $$ select public.csa_ruggylab_push_event('patients','X','{}'::jsonb) $$,
   'P0001', 'csa: type événement RuggyLab invalide',
-  'l ecriture autorisee ne peut viser qu un evenement conforme')
-union all select * from ok(
-  (select agent_id = 'RUGGYLAB' from public.csa_events where event_key = 'labo_receipts:CI-PRESC-1'),
+  'l ecriture autorisee ne peut viser qu un evenement conforme');
+
+-- La relecture doit être une INSTRUCTION SÉPARÉE : PostgreSQL ne garantit pas
+-- l'ordre d'évaluation des branches d'un `UNION ALL`. Chaînée avec les appels
+-- ci-dessus, elle pouvait être évaluée AVANT l'insertion qu'elle vérifie.
+select * from ok(
+  exists (select 1 from public.csa_events where event_key = 'labo_receipts:CI-PRESC-1'),
+  'l accuse pousse par la RPC est bien enregistre')
+union all select * from is(
+  (select agent_id from public.csa_events where event_key = 'labo_receipts:CI-PRESC-1'),
+  'RUGGYLAB',
   'l evenement pousse est estampille RUGGYLAB par la fonction')
+union all select * from is(
+  (select created_by from public.csa_events where event_key = 'labo_receipts:CI-PRESC-1'),
+  '3cb702e4-f1b9-44af-9f78-bffcc9f9c2de'::uuid,
+  'l evenement pousse porte l identite du compte technique')
 
 -- ════════ NEGATIF : aucun acces direct aux tables ══════════════════════════
 
